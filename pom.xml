@@ -30,7 +30,7 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
 
-        <embedded-postgres-binaries.version>14.25.0</embedded-postgres-binaries.version>
+        <embedded-postgres-binaries.version>18.7.0</embedded-postgres-binaries.version>
         <commons-codec.version>1.23.0</commons-codec.version>
         <commons-compress.version>1.28.0</commons-compress.version>
         <commons-io.version>2.22.0</commons-io.version>
@@ -131,7 +131,7 @@
         </dependency>
         <dependency>
             <groupId>io.zonky.test.postgres</groupId>
-            <artifactId>embedded-postgres-binaries-darwin-amd64</artifactId>
+            <artifactId>embedded-postgres-binaries-darwin-arm64v8</artifactId>
             <version>${embedded-postgres-binaries.version}</version>
             <scope>runtime</scope>
         </dependency>
