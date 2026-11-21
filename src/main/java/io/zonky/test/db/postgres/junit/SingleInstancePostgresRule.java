@@ -14,8 +14,6 @@
 package io.zonky.test.db.postgres.junit;
 
 import java.io.IOException;
-import java.sql.Connection;
-import java.sql.SQLException;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
@@ -26,7 +24,6 @@ import org.junit.rules.ExternalResource;
 public class SingleInstancePostgresRule extends ExternalResource
 {
     private volatile EmbeddedPostgres epg;
-    private volatile Connection postgresConnection;
     private final List<Consumer<EmbeddedPostgres.Builder>> builderCustomizers = new CopyOnWriteArrayList<>();
 
     SingleInstancePostgresRule() { }
@@ -36,7 +33,6 @@ public class SingleInstancePostgresRule extends ExternalResource
     {
         super.before();
         epg = pg();
-        postgresConnection = epg.getPostgresDatabase().getConnection();
     }
 
     private EmbeddedPostgres pg() throws IOException {
@@ -65,11 +61,6 @@ public class SingleInstancePostgresRule extends ExternalResource
     @Override
     protected void after()
     {
-        try {
-            postgresConnection.close();
-        } catch (SQLException e) {
-            throw new AssertionError(e);
-        }
         try {
             epg.close();
         } catch (IOException e) {
