@@ -14,35 +14,75 @@
 package io.zonky.test.db.postgres.junit5;
 
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
-import org.junit.jupiter.api.extension.AfterTestExecutionCallback;
-import org.junit.jupiter.api.extension.BeforeTestExecutionCallback;
+import org.junit.jupiter.api.extension.AfterAllCallback;
+import org.junit.jupiter.api.extension.AfterEachCallback;
+import org.junit.jupiter.api.extension.BeforeAllCallback;
+import org.junit.jupiter.api.extension.BeforeEachCallback;
 import org.junit.jupiter.api.extension.ExtensionContext;
 
 import java.io.IOException;
-import java.sql.Connection;
-import java.sql.SQLException;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 
-public class SingleInstancePostgresExtension implements AfterTestExecutionCallback, BeforeTestExecutionCallback {
+/**
+ * Starts the embedded postgres before {@code @BeforeAll} methods when registered via a static field,
+ * so a single instance is shared by all tests of the class, or before {@code @BeforeEach} methods when registered
+ * via an instance field, so each test gets its own instance. With {@code @TestInstance(PER_CLASS)}, an instance field
+ * also results in a single instance shared by all tests of the class.
+ * <p>
+ * Customizations must be applied before the instance starts, e.g. in the field initializer or the test constructor.
+ */
+public class SingleInstancePostgresExtension implements BeforeAllCallback, AfterAllCallback, BeforeEachCallback, AfterEachCallback {
 
     private volatile EmbeddedPostgres epg;
-    private volatile Connection postgresConnection;
+    // The unique id of the extension context that started the instance and is therefore responsible for closing it.
+    // Callbacks of nested test classes and test methods only reuse an instance started by an enclosing context.
+    private volatile String ownerContextId;
     private final List<Consumer<EmbeddedPostgres.Builder>> builderCustomizers = new CopyOnWriteArrayList<>();
 
     SingleInstancePostgresExtension() { }
 
     @Override
-    public void beforeTestExecution(ExtensionContext extensionContext) throws Exception {
-        epg = pg();
-        postgresConnection = epg.getPostgresDatabase().getConnection();
+    public void beforeAll(ExtensionContext extensionContext) throws Exception {
+        start(extensionContext);
     }
 
-    private EmbeddedPostgres pg() throws IOException {
+    @Override
+    public void afterAll(ExtensionContext extensionContext) throws Exception {
+        stop(extensionContext);
+    }
+
+    @Override
+    public void beforeEach(ExtensionContext extensionContext) throws Exception {
+        start(extensionContext);
+    }
+
+    @Override
+    public void afterEach(ExtensionContext extensionContext) throws Exception {
+        stop(extensionContext);
+    }
+
+    private void start(ExtensionContext extensionContext) throws IOException {
+        if (epg != null) {
+            return;
+        }
         final EmbeddedPostgres.Builder builder = EmbeddedPostgres.builder();
         builderCustomizers.forEach(c -> c.accept(builder));
-        return builder.start();
+        epg = builder.start();
+        ownerContextId = extensionContext.getUniqueId();
+    }
+
+    private void stop(ExtensionContext extensionContext) throws IOException {
+        if (epg == null || !extensionContext.getUniqueId().equals(ownerContextId)) {
+            return;
+        }
+        try {
+            epg.close();
+        } finally {
+            epg = null;
+            ownerContextId = null;
+        }
     }
 
     public SingleInstancePostgresExtension customize(Consumer<EmbeddedPostgres.Builder> customizer) {
@@ -60,19 +100,5 @@ public class SingleInstancePostgresExtension implements AfterTestExecutionCallba
             throw new AssertionError("JUnit test not started yet!");
         }
         return epg;
-    }
-
-    @Override
-    public void afterTestExecution(ExtensionContext extensionContext) {
-        try {
-            postgresConnection.close();
-        } catch (SQLException e) {
-            throw new AssertionError(e);
-        }
-        try {
-            epg.close();
-        } catch (IOException e) {
-            throw new AssertionError(e);
-        }
     }
 }
