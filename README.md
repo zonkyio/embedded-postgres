@@ -148,6 +148,33 @@ Note that not all architectures are supported by all platforms, look here for an
   
 Since `PostgreSQL 10.0`, there are additional artifacts with `alpine-lite` suffix. These artifacts contain postgres binaries for Alpine Linux with disabled [ICU support](https://blog.2ndquadrant.com/icu-support-postgresql-10/) for further size reduction.
 
+## Unix socket connections
+
+In environments where tests are not allowed to use the network, the database can accept connections only via a unix socket, with TCP/IP disabled.
+The PostgreSQL JDBC driver requires an additional library for unix socket connections, so add the [junixsocket](https://kohlschutter.github.io/junixsocket/) dependency:
+
+```xml
+<dependency>
+    <groupId>com.kohlschutter.junixsocket</groupId>
+    <artifactId>junixsocket-core</artifactId>
+    <version>2.11.1</version>
+    <type>pom</type>
+    <scope>test</scope>
+</dependency>
+```
+
+Then set the directory where the socket file is created. Data sources and JDBC URLs provided by the library are configured to connect via the socket.
+The port then only determines the name of the socket file, so no network port is allocated. The directory can be shared by multiple databases.
+
+```java
+EmbeddedPostgres pg = EmbeddedPostgres.builder()
+        .setUnixSocketDirectory(Paths.get("/tmp/epg-socket"))
+        .start();
+```
+
+Unix sockets are supported on Linux and macOS. Note that the path of the socket file (`<directory>/.s.PGSQL.<port>`) must not exceed 107 bytes on Linux
+and 103 bytes on macOS, which may be a problem with the default temporary directory on macOS.
+
 ## Troubleshooting
 
 ### Process [/tmp/embedded-pg/PG-XYZ/bin/initdb, ...] failed

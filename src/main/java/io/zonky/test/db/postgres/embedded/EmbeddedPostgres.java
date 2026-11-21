@@ -20,6 +20,7 @@ import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.io.output.ByteArrayOutputStream;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.SystemUtils;
 import org.apache.commons.lang3.time.StopWatch;
 import org.postgresql.ds.PGSimpleDataSource;
@@ -34,16 +35,19 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UnsupportedEncodingException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.URLEncoder;
 import java.nio.ByteBuffer;
 import java.nio.channels.AsynchronousFileChannel;
 import java.nio.channels.Channel;
 import java.nio.channels.CompletionHandler;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -67,6 +71,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Phaser;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.Lock;
@@ -90,6 +95,9 @@ public class EmbeddedPostgres implements Closeable
     private static final Duration DEFAULT_PG_STARTUP_WAIT = Duration.ofSeconds(10);
     private static final String LOCK_FILE_NAME = "epg-lock";
     private static final int START_ATTEMPTS = 3;
+    private static final String UNIX_SOCKET_FACTORY = "org.newsclub.net.unix.AFUNIXSocketFactory$FactoryArg";
+    // sun_path is 104 bytes on macOS and 108 bytes on Linux, including the terminating NUL
+    private static final int MAX_UNIX_SOCKET_PATH_LENGTH = SystemUtils.IS_OS_MAC_OSX ? 103 : 107;
 
     private final File pgDir;
 
@@ -98,12 +106,16 @@ public class EmbeddedPostgres implements Closeable
     private final UUID instanceId = UUID.randomUUID();
     private final PortChooser portChooser;
     private int port;
+    private final boolean unixSocket;
     private final AtomicBoolean started = new AtomicBoolean();
     private final AtomicBoolean closed = new AtomicBoolean();
 
     private final Map<String, String> postgresConfig;
     private final Map<String, String> localeConfig;
     private final Map<String, String> connectConfig;
+    // Connection properties required to reach the server at all, e.g. the unix socket settings.
+    // Applied to every data source and JDBC URL, unlike connectConfig, which callers may replace.
+    private final Map<String, String> transportConfig = new HashMap<>();
 
     private volatile FileOutputStream lockStream;
     private volatile FileLock lock;
@@ -119,14 +131,15 @@ public class EmbeddedPostgres implements Closeable
         PgBinaryResolver pgBinaryResolver, ProcessBuilder.Redirect errorRedirector, ProcessBuilder.Redirect outputRedirector) throws IOException
     {
         this(parentDirectory, dataDirectory, cleanDataDirectory, registerShutdownHook, postgresConfig, localeConfig, port, connectConfig,
-                pgBinaryResolver, errorRedirector, outputRedirector, DEFAULT_PG_STARTUP_WAIT, null, null, EmbeddedPostgres::detectPort);
+                pgBinaryResolver, errorRedirector, outputRedirector, DEFAULT_PG_STARTUP_WAIT, null, null, EmbeddedPostgres::detectPort, null);
     }
 
     EmbeddedPostgres(File parentDirectory, File dataDirectory, boolean cleanDataDirectory, boolean registerShutdownHook,
                      Map<String, String> postgresConfig, Map<String, String> localeConfig, int port, Map<String, String> connectConfig,
                      PgBinaryResolver pgBinaryResolver, ProcessBuilder.Redirect errorRedirector,
                      ProcessBuilder.Redirect outputRedirector, Duration pgStartupWait,
-                     File overrideWorkingDirectory, Consumer<File> dataDirectoryCustomizer, PortChooser portChooser) throws IOException
+                     File overrideWorkingDirectory, Consumer<File> dataDirectoryCustomizer, PortChooser portChooser,
+                     File unixSocketDirectory) throws IOException
     {
         this.cleanDataDirectory = cleanDataDirectory;
         this.registerShutdownHook = registerShutdownHook;
@@ -135,6 +148,10 @@ public class EmbeddedPostgres implements Closeable
         this.connectConfig = new HashMap<>(connectConfig);
         this.port = port;
         this.portChooser = portChooser;
+        this.unixSocket = unixSocketDirectory != null;
+        if (unixSocket) {
+            configureUnixSocket(unixSocketDirectory.getAbsoluteFile());
+        }
         this.pgDir = prepareBinaries(pgBinaryResolver, overrideWorkingDirectory);
         this.errorRedirector = errorRedirector;
         this.outputRedirector = outputRedirector;
@@ -213,7 +230,9 @@ public class EmbeddedPostgres implements Closeable
         ds.setDatabaseName(dbName);
         ds.setUser(userName);
 
-        properties.forEach((propertyKey, propertyValue) -> {
+        final Map<String, String> connectionProperties = new HashMap<>(transportConfig);
+        connectionProperties.putAll(properties);
+        connectionProperties.forEach((propertyKey, propertyValue) -> {
             try {
                 ds.setProperty(propertyKey, propertyValue);
             } catch (SQLException e) {
@@ -225,7 +244,9 @@ public class EmbeddedPostgres implements Closeable
 
     public String getJdbcUrl(String userName, String dbName)
     {
-        return String.format(JDBC_FORMAT, port, dbName, userName);
+        final StringBuilder url = new StringBuilder(String.format(JDBC_FORMAT, port, dbName, userName));
+        transportConfig.forEach((key, value) -> url.append('&').append(key).append('=').append(urlEncode(value)));
+        return url.toString();
     }
 
     public int getPort()
@@ -233,9 +254,72 @@ public class EmbeddedPostgres implements Closeable
         return port;
     }
 
-    Map<String, String> getConnectConfig()
+    /**
+     * Returns the connection properties, including those required for connecting via a unix socket.
+     */
+    Map<String, String> getConnectionProperties()
     {
-        return unmodifiableMap(connectConfig);
+        final Map<String, String> connectionProperties = new HashMap<>(transportConfig);
+        connectionProperties.putAll(connectConfig);
+        return unmodifiableMap(connectionProperties);
+    }
+
+    private void configureUnixSocket(File socketDirectory)
+    {
+        if (SystemUtils.IS_OS_WINDOWS) {
+            throw new UnsupportedOperationException("Unix socket connections are not supported on Windows");
+        }
+        final File socketFile = new File(socketDirectory, ".s.PGSQL." + port);
+        if (socketFile.getPath().getBytes(StandardCharsets.UTF_8).length > MAX_UNIX_SOCKET_PATH_LENGTH) {
+            throw new IllegalArgumentException(String.format(
+                    "Unix socket path '%s' is too long, it must not exceed %d bytes", socketFile, MAX_UNIX_SOCKET_PATH_LENGTH));
+        }
+        // quotes would break the shell quoting below, a comma separates directories in unix_socket_directories
+        if (StringUtils.containsAny(socketDirectory.getPath(), '\'', '"', ',')) {
+            throw new IllegalArgumentException(String.format(
+                    "Unix socket directory '%s' must not contain quotes or commas", socketDirectory));
+        }
+        mkdirs(socketDirectory);
+
+        // pg_ctl passes the options to the postgres process through a shell, which removes the quotes
+        postgresConfig.put("listen_addresses", "''");
+        postgresConfig.put("unix_socket_directories", "'" + socketDirectory.getPath() + "'");
+
+        final String socketFactory = connectConfig.get("socketFactory");
+        if (socketFactory != null) {
+            transportConfig.put("socketFactory", socketFactory);
+        } else {
+            try {
+                Class.forName(UNIX_SOCKET_FACTORY, false, EmbeddedPostgres.class.getClassLoader());
+            } catch (ClassNotFoundException e) {
+                throw new IllegalStateException("Unix socket connections require the junixsocket library, " +
+                        "add the 'com.kohlschutter.junixsocket:junixsocket-core' dependency", e);
+            }
+            transportConfig.put("socketFactory", UNIX_SOCKET_FACTORY);
+        }
+        transportConfig.put("socketFactoryArg", socketFile.getPath());
+    }
+
+    /**
+     * Returns a random port whose socket is not in use in the given directory. Unlike {@link #detectPort()},
+     * it does not use the network. The port is random, so that databases starting in parallel do not choose the same one.
+     */
+    private static int detectUnixSocketPort(File socketDirectory)
+    {
+        int port;
+        do {
+            port = ThreadLocalRandom.current().nextInt(49152, 65536);
+        } while (new File(socketDirectory, ".s.PGSQL." + port + ".lock").exists());
+        return port;
+    }
+
+    private static String urlEncode(String value)
+    {
+        try {
+            return URLEncoder.encode(value, StandardCharsets.UTF_8.name());
+        } catch (UnsupportedEncodingException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static int detectPort() throws IOException
@@ -402,12 +486,14 @@ public class EmbeddedPostgres implements Closeable
      */
     private void verifyReady() throws SQLException, IOException
     {
-        final InetAddress localhost = InetAddress.getLoopbackAddress();
-        try (Socket sock = new Socket()) {
-            sock.setSoTimeout((int) Duration.ofMillis(500).toMillis());
-            sock.connect(new InetSocketAddress(localhost, port), (int) Duration.ofMillis(500).toMillis());
-        } catch (final IOException e) {
-            throw new SQLException("connect failed", e);
+        if (!unixSocket) {
+            final InetAddress localhost = InetAddress.getLoopbackAddress();
+            try (Socket sock = new Socket()) {
+                sock.setSoTimeout((int) Duration.ofMillis(500).toMillis());
+                sock.connect(new InetSocketAddress(localhost, port), (int) Duration.ofMillis(500).toMillis());
+            } catch (final IOException e) {
+                throw new SQLException("connect failed", e);
+            }
         }
         final String served;
         try (Connection c = getPostgresDatabase().getConnection() ;
@@ -567,6 +653,7 @@ public class EmbeddedPostgres implements Closeable
         private PgBinaryResolver pgBinaryResolver = DefaultPostgresBinaryResolver.INSTANCE;
         private Duration pgStartupWait = DEFAULT_PG_STARTUP_WAIT;
         private Consumer<File> dataDirectoryCustomizer;
+        private File unixSocketDirectory;
 
         private ProcessBuilder.Redirect errRedirector = ProcessBuilder.Redirect.PIPE;
         private ProcessBuilder.Redirect outRedirector = ProcessBuilder.Redirect.PIPE;
@@ -655,13 +742,36 @@ public class EmbeddedPostgres implements Closeable
             return this;
         }
 
+        /**
+         * Makes the database accept connections only via a unix socket created in the given directory, TCP/IP is disabled.
+         * Data sources and JDBC URLs provided by the library are configured accordingly.
+         * The port only determines the name of the socket file, unless it is set, a random port whose socket
+         * is not in use in the directory is chosen.
+         * <p>
+         * Requires the <a href="https://kohlschutter.github.io/junixsocket/">junixsocket</a> library on the classpath,
+         * unless a different socket factory is set via the {@code socketFactory} connect config.
+         * Not supported on Windows. The path of the socket file must not exceed 103 bytes on macOS and 107 bytes on Linux,
+         * and the directory must not contain quotes or commas.
+         */
+        public Builder setUnixSocketDirectory(File directory) {
+            unixSocketDirectory = directory;
+            return this;
+        }
+
+        public Builder setUnixSocketDirectory(Path directory) {
+            return setUnixSocketDirectory(directory.toFile());
+        }
+
         public EmbeddedPostgres start() throws IOException {
+            // The socket path, which contains the port, is configured before the server starts, so a unix socket
+            // port is chosen here, and a failed start on it is not retried on another one
+            final int port = builderPort == 0 && unixSocketDirectory != null ? detectUnixSocketPort(unixSocketDirectory) : builderPort;
             if (builderDataDirectory == null) {
                 builderDataDirectory = Files.createTempDirectory("epg").toFile();
             }
             return new EmbeddedPostgres(parentDirectory, builderDataDirectory, builderCleanDataDirectory, builderRegisterShutdownHook,
-                    config, localeConfig, builderPort, connectConfig, pgBinaryResolver, errRedirector, outRedirector,
-                    pgStartupWait, overrideWorkingDirectory, dataDirectoryCustomizer, this::nextPort);
+                    config, localeConfig, port, connectConfig, pgBinaryResolver, errRedirector, outRedirector,
+                    pgStartupWait, overrideWorkingDirectory, dataDirectoryCustomizer, this::nextPort, unixSocketDirectory);
         }
 
         int nextPort() throws IOException {
@@ -689,13 +799,14 @@ public class EmbeddedPostgres implements Closeable
                     Objects.equals(pgStartupWait, builder.pgStartupWait) &&
                     Objects.equals(errRedirector, builder.errRedirector) &&
                     Objects.equals(outRedirector, builder.outRedirector) &&
+                    Objects.equals(unixSocketDirectory, builder.unixSocketDirectory) &&
                     Objects.equals(dataDirectoryCustomizer != null ? dataDirectoryCustomizer.getClass() : null,
                                    builder.dataDirectoryCustomizer != null ? builder.dataDirectoryCustomizer.getClass() : null);
         }
 
         @Override
         public int hashCode() {
-            return Objects.hash(parentDirectory, builderDataDirectory, config, localeConfig, builderCleanDataDirectory, builderRegisterShutdownHook, builderPort, connectConfig, pgBinaryResolver, pgStartupWait, errRedirector, outRedirector);
+            return Objects.hash(parentDirectory, builderDataDirectory, config, localeConfig, builderCleanDataDirectory, builderRegisterShutdownHook, builderPort, connectConfig, pgBinaryResolver, pgStartupWait, errRedirector, outRedirector, unixSocketDirectory);
         }
     }
 

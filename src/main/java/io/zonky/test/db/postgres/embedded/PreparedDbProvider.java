@@ -218,7 +218,7 @@ public class PreparedDbProvider
                 }
                 try {
                     if (failure == null) {
-                        nextDatabase.put(DbInfo.ok(newDbName, pg.getPort(), "postgres", pg.getConnectConfig()));
+                        nextDatabase.put(DbInfo.ok(newDbName, pg.getPort(), "postgres", pg.getConnectionProperties()));
                     } else {
                         nextDatabase.put(DbInfo.error(failure));
                     }
