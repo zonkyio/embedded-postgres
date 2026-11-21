@@ -52,7 +52,7 @@ public class PreparedDbRule extends ExternalResource {
     @Override
     protected void before() throws Throwable {
         provider = PreparedDbProvider.forPreparer(preparer, builderCustomizers);
-        connectionInfo = provider.createNewDatabase();
+        connectionInfo = provider.createDatabase();
         dataSource = provider.createDataSourceFromConnectionInfo(connectionInfo);
     }
 

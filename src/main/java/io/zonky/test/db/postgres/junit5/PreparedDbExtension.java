@@ -52,7 +52,7 @@ public class PreparedDbExtension implements BeforeAllCallback, AfterAllCallback,
     @Override
     public void beforeAll(ExtensionContext extensionContext) throws Exception {
         provider = PreparedDbProvider.forPreparer(preparer, builderCustomizers);
-        connectionInfo = provider.createNewDatabase();
+        connectionInfo = provider.createDatabase();
         dataSource = provider.createDataSourceFromConnectionInfo(connectionInfo);
         perClass = true;
     }
@@ -69,7 +69,7 @@ public class PreparedDbExtension implements BeforeAllCallback, AfterAllCallback,
     public void beforeEach(ExtensionContext extensionContext) throws Exception {
         if (!perClass) {
             provider = PreparedDbProvider.forPreparer(preparer, builderCustomizers);
-            connectionInfo = provider.createNewDatabase();
+            connectionInfo = provider.createDatabase();
             dataSource = provider.createDataSourceFromConnectionInfo(connectionInfo);
         }
     }

@@ -33,15 +33,12 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.SynchronousQueue;
 import java.util.function.Consumer;
-import java.util.stream.Collectors;
 
 import static java.util.Collections.emptyMap;
 import static java.util.Collections.unmodifiableMap;
 
 public class PreparedDbProvider
 {
-    private static final String JDBC_FORMAT = "jdbc:postgresql://localhost:%d/%s?user=%s";
-
     /**
      * Each database cluster's <code>template1</code> database has a unique set of schema
      * loaded so that the databases may be cloned.
@@ -90,29 +87,13 @@ public class PreparedDbProvider
     }
 
     /**
-     * Create a new database, and return it as a JDBC connection string.
+     * Create a new database, and return its connection info.
+     * The JDBC connection string is available via {@link ConnectionInfo#getJdbcUrl()}.
      * NB: No two invocations will return the same database.
      */
-    public String createDatabase() throws SQLException
+    public ConnectionInfo createDatabase() throws SQLException
     {
-        return getJdbcUri(createNewDB());
-    }
-
-    /**
-     * Create a new database, and return the backing info.
-     * This allows you to access the host and port.
-     * More common usage is to call createDatabase() and
-     * get the JDBC connection string.
-     * NB: No two invocations will return the same database.
-     */
-    private DbInfo createNewDB() throws SQLException
-    {
-       return dbPreparer.getNextDb();
-    }
-
-    public ConnectionInfo createNewDatabase() throws SQLException
-    {
-        final DbInfo dbInfo = createNewDB();
+        final DbInfo dbInfo = dbPreparer.getNextDb();
         return dbInfo == null || !dbInfo.isSuccess() ? null : new ConnectionInfo(dbInfo.getDbName(), dbInfo.getPort(), dbInfo.getUser(), dbInfo.getProperties());
     }
 
@@ -141,27 +122,7 @@ public class PreparedDbProvider
      */
     public DataSource createDataSource() throws SQLException
     {
-        return createDataSourceFromConnectionInfo(createNewDatabase());
-    }
-
-    private String getJdbcUri(DbInfo db)
-    {
-        String additionalParameters = db.getProperties().entrySet().stream()
-                .map(e -> String.format("&%s=%s", e.getKey(), e.getValue()))
-                .collect(Collectors.joining());
-        return String.format(JDBC_FORMAT, db.port, db.dbName, db.user) + additionalParameters;
-    }
-
-    /**
-     * Return configuration tweaks in a format appropriate for otj-jdbc DatabaseModule.
-     */
-    public Map<String, String> getConfigurationTweak(String dbModuleName) throws SQLException
-    {
-        final DbInfo db = dbPreparer.getNextDb();
-        final Map<String, String> result = new HashMap<>();
-        result.put("ot.db." + dbModuleName + ".uri", getJdbcUri(db));
-        result.put("ot.db." + dbModuleName + ".ds.user", db.user);
-        return result;
+        return createDataSourceFromConnectionInfo(createDatabase());
     }
 
     /**
@@ -275,17 +236,13 @@ public class PreparedDbProvider
         }
     }
 
-    public static class DbInfo
+    private static class DbInfo
     {
-        public static DbInfo ok(final String dbName, final int port, final String user) {
-            return ok(dbName, port, user, emptyMap());
-        }
-
         private static DbInfo ok(final String dbName, final int port, final String user, final Map<String, String> properties) {
             return new DbInfo(dbName, port, user, properties, null);
         }
 
-        public static DbInfo error(SQLException e) {
+        private static DbInfo error(SQLException e) {
             return new DbInfo(null, -1, null, emptyMap(), e);
         }
 

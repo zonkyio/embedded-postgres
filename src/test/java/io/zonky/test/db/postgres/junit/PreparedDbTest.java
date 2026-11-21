@@ -79,7 +79,7 @@ public class PreparedDbTest {
 
     @Test
     public void testDbUri() throws Exception {
-        try (Connection c = DriverManager.getConnection(dbA1.getDbProvider().createDatabase());
+        try (Connection c = DriverManager.getConnection(dbA1.getDbProvider().createDatabase().getJdbcUrl());
              Statement stmt = c.createStatement()) {
             commonAssertion(stmt);
         }

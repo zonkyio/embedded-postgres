@@ -13,6 +13,9 @@
  */
 package io.zonky.test.db.postgres.embedded;
 
+import java.io.UnsupportedEncodingException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -20,6 +23,8 @@ import static java.util.Collections.emptyMap;
 import static java.util.Collections.unmodifiableMap;
 
 public class ConnectionInfo {
+
+    private static final String JDBC_FORMAT = "jdbc:postgresql://localhost:%d/%s?user=%s";
 
     private final String dbName;
     private final int port;
@@ -51,5 +56,22 @@ public class ConnectionInfo {
 
     public Map<String, String> getProperties() {
         return unmodifiableMap(properties);
+    }
+
+    /**
+     * Returns the JDBC connection string of the database, including the user and all connection properties.
+     */
+    public String getJdbcUrl() {
+        StringBuilder url = new StringBuilder(String.format(JDBC_FORMAT, port, dbName, user));
+        properties.forEach((key, value) -> url.append('&').append(key).append('=').append(urlEncode(value)));
+        return url.toString();
+    }
+
+    private static String urlEncode(String value) {
+        try {
+            return URLEncoder.encode(value, StandardCharsets.UTF_8.name());
+        } catch (UnsupportedEncodingException e) {
+            throw new IllegalStateException(e);
+        }
     }
 }
