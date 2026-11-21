@@ -87,6 +87,25 @@ public class EmbeddedPostgresTest
     }
 
     @Test
+    public void testMissingBinaries()
+    {
+        EmbeddedPostgres.Builder builder = EmbeddedPostgres.builder()
+                .setPgBinaryResolver((system, machineHardware) -> null);
+        assertThrows(PostgresBinariesException.class, builder::start);
+    }
+
+    @Test
+    public void testFailingBinaryResolver()
+    {
+        EmbeddedPostgres.Builder builder = EmbeddedPostgres.builder()
+                .setPgBinaryResolver((system, machineHardware) -> {
+                    throw new IOException("Resolution failed");
+                });
+        PostgresBinariesException exception = assertThrows(PostgresBinariesException.class, builder::start);
+        assertEquals("Resolution failed", exception.getCause().getMessage());
+    }
+
+    @Test
     public void testDetectedPortTakenBeforeTheServerBindsItStartsOnAnother() throws Exception {
         try (ServerSocket taken = new ServerSocket(0)) {
             List<Long> detections = new ArrayList<>();

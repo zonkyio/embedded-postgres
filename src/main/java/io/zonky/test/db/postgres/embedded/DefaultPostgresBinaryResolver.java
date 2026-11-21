@@ -78,7 +78,7 @@ public class DefaultPostgresBinaryResolver implements PgBinaryResolver {
         logger.error("No postgres binaries found, you need to add an appropriate maven dependency " +
                 "that meets the following parameters - system: '{}', architecture: '{}' " +
                 "[https://github.com/zonkyio/embedded-postgres#additional-architectures]", system, architecture);
-        throw new IllegalStateException("Missing embedded postgres binaries");
+        throw new PostgresBinariesException("Missing embedded postgres binaries");
     }
 
     private static Resource findPgBinary(String resourceLocation) throws IOException {
@@ -88,7 +88,7 @@ public class DefaultPostgresBinaryResolver implements PgBinaryResolver {
 
         if (urls.size() > 1) {
             logger.error("Detected multiple binaries of the same architecture: '{}'", urls);
-            throw new IllegalStateException("Duplicate embedded postgres binaries");
+            throw new PostgresBinariesException("Duplicate embedded postgres binaries");
         }
         if (urls.size() == 1) {
             return new Resource(urls.get(0));

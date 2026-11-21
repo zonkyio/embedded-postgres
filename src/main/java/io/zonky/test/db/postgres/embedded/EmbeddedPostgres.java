@@ -861,11 +861,11 @@ public class EmbeddedPostgres implements Closeable
             try {
                 pgBinary = pgBinaryResolver.getPgBinary(system, machineHardware);
             } catch (final IOException e) {
-                throw new ExceptionInInitializerError(e);
+                throw new PostgresBinariesException("Failed to resolve postgres binaries", e);
             }
 
             if (pgBinary == null) {
-                throw new IllegalStateException("No Postgres binary found for " + system + " / " + machineHardware);
+                throw new PostgresBinariesException("No Postgres binary found for " + system + " / " + machineHardware);
             }
 
             try (DigestInputStream pgArchiveData = new DigestInputStream(pgBinary, MessageDigest.getInstance("MD5"));
@@ -901,7 +901,7 @@ public class EmbeddedPostgres implements Closeable
                                 Thread.sleep(1000L);
                             }
                             if (!isPgBinReady(pgDirExists)) {
-                                throw new IllegalStateException("Waited 60 seconds for postgres to be unpacked but it never finished!");
+                                throw new PostgresBinariesException("Waited 60 seconds for postgres to be unpacked but it never finished!");
                             }
                         }
                     } finally {
@@ -911,11 +911,10 @@ public class EmbeddedPostgres implements Closeable
                     }
                 }
             } catch (final IOException | NoSuchAlgorithmException e) {
-                LOG.error("Got error while unpacking Postgres", e);
-                throw new ExceptionInInitializerError(e);
+                throw new PostgresBinariesException("Failed to unpack postgres binaries", e);
             } catch (final InterruptedException ie) {
                 Thread.currentThread().interrupt();
-                throw new ExceptionInInitializerError(ie);
+                throw new PostgresBinariesException("Interrupted while waiting for postgres binaries to be unpacked", ie);
             }
             PREPARE_BINARIES.put(pgBinaryResolver, pgDir);
             LOG.info("Postgres binaries at {}", pgDir);
