@@ -110,22 +110,20 @@ public class EmbeddedPostgres implements Closeable
     private final boolean cleanDataDirectory;
     private final boolean registerShutdownHook;
 
-    private final ProcessBuilder.Redirect errorRedirector;
     private final ProcessBuilder.Redirect outputRedirector;
     private final Process process;
 
     EmbeddedPostgres(File parentDirectory, File dataDirectory, boolean cleanDataDirectory, boolean registerShutdownHook,
         Map<String, String> postgresConfig, Map<String, String> localeConfig, int port, Map<String, String> connectConfig,
-        PgBinaryResolver pgBinaryResolver, ProcessBuilder.Redirect errorRedirector, ProcessBuilder.Redirect outputRedirector) throws IOException
+        PgBinaryResolver pgBinaryResolver, ProcessBuilder.Redirect outputRedirector) throws IOException
     {
         this(parentDirectory, dataDirectory, cleanDataDirectory, registerShutdownHook, postgresConfig, localeConfig, port, connectConfig,
-                pgBinaryResolver, errorRedirector, outputRedirector, DEFAULT_PG_STARTUP_WAIT, null, null, EmbeddedPostgres::detectPort);
+                pgBinaryResolver, outputRedirector, DEFAULT_PG_STARTUP_WAIT, null, null, EmbeddedPostgres::detectPort);
     }
 
     EmbeddedPostgres(File parentDirectory, File dataDirectory, boolean cleanDataDirectory, boolean registerShutdownHook,
                      Map<String, String> postgresConfig, Map<String, String> localeConfig, int port, Map<String, String> connectConfig,
-                     PgBinaryResolver pgBinaryResolver, ProcessBuilder.Redirect errorRedirector,
-                     ProcessBuilder.Redirect outputRedirector, Duration pgStartupWait,
+                     PgBinaryResolver pgBinaryResolver, ProcessBuilder.Redirect outputRedirector, Duration pgStartupWait,
                      File overrideWorkingDirectory, Consumer<File> dataDirectoryCustomizer, PortChooser portChooser) throws IOException
     {
         this.cleanDataDirectory = cleanDataDirectory;
@@ -136,7 +134,6 @@ public class EmbeddedPostgres implements Closeable
         this.port = port;
         this.portChooser = portChooser;
         this.pgDir = prepareBinaries(pgBinaryResolver, overrideWorkingDirectory);
-        this.errorRedirector = errorRedirector;
         this.outputRedirector = outputRedirector;
         this.pgStartupWait = pgStartupWait;
         Objects.requireNonNull(this.pgStartupWait, "Wait time cannot be null");
@@ -326,7 +323,6 @@ public class EmbeddedPostgres implements Closeable
         PG_CTL.applyTo(builder, args);
 
         builder.redirectErrorStream(true);
-        builder.redirectError(errorRedirector);
         builder.redirectOutput(outputRedirector);
         final Process postmaster = builder.start();
 
@@ -568,7 +564,6 @@ public class EmbeddedPostgres implements Closeable
         private Duration pgStartupWait = DEFAULT_PG_STARTUP_WAIT;
         private Consumer<File> dataDirectoryCustomizer;
 
-        private ProcessBuilder.Redirect errRedirector = ProcessBuilder.Redirect.PIPE;
         private ProcessBuilder.Redirect outRedirector = ProcessBuilder.Redirect.PIPE;
 
         Builder() {
@@ -634,11 +629,10 @@ public class EmbeddedPostgres implements Closeable
             return this;
         }
 
-        public Builder setErrorRedirector(ProcessBuilder.Redirect errRedirector) {
-            this.errRedirector = errRedirector;
-            return this;
-        }
-
+        /**
+         * Sets the destination of the postgres process output. Standard error is merged into standard output,
+         * so the redirect applies to both streams. By default, the output is written to the log.
+         */
         public Builder setOutputRedirector(ProcessBuilder.Redirect outRedirector)
         {
             this.outRedirector = outRedirector;
@@ -660,7 +654,7 @@ public class EmbeddedPostgres implements Closeable
                 builderDataDirectory = Files.createTempDirectory("epg").toFile();
             }
             return new EmbeddedPostgres(parentDirectory, builderDataDirectory, builderCleanDataDirectory, builderRegisterShutdownHook,
-                    config, localeConfig, builderPort, connectConfig, pgBinaryResolver, errRedirector, outRedirector,
+                    config, localeConfig, builderPort, connectConfig, pgBinaryResolver, outRedirector,
                     pgStartupWait, overrideWorkingDirectory, dataDirectoryCustomizer, this::nextPort);
         }
 
@@ -687,7 +681,6 @@ public class EmbeddedPostgres implements Closeable
                     Objects.equals(connectConfig, builder.connectConfig) &&
                     Objects.equals(pgBinaryResolver, builder.pgBinaryResolver) &&
                     Objects.equals(pgStartupWait, builder.pgStartupWait) &&
-                    Objects.equals(errRedirector, builder.errRedirector) &&
                     Objects.equals(outRedirector, builder.outRedirector) &&
                     Objects.equals(dataDirectoryCustomizer != null ? dataDirectoryCustomizer.getClass() : null,
                                    builder.dataDirectoryCustomizer != null ? builder.dataDirectoryCustomizer.getClass() : null);
@@ -695,7 +688,7 @@ public class EmbeddedPostgres implements Closeable
 
         @Override
         public int hashCode() {
-            return Objects.hash(parentDirectory, builderDataDirectory, config, localeConfig, builderCleanDataDirectory, builderRegisterShutdownHook, builderPort, connectConfig, pgBinaryResolver, pgStartupWait, errRedirector, outRedirector);
+            return Objects.hash(parentDirectory, builderDataDirectory, config, localeConfig, builderCleanDataDirectory, builderRegisterShutdownHook, builderPort, connectConfig, pgBinaryResolver, pgStartupWait, outRedirector);
         }
     }
 
@@ -706,7 +699,6 @@ public class EmbeddedPostgres implements Closeable
 
             command.applyTo(builder, args);
             builder.redirectErrorStream(true);
-            builder.redirectError(errorRedirector);
             builder.redirectOutput(outputRedirector);
 
             final Process process = builder.start();
