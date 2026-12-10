@@ -292,7 +292,7 @@ public class EmbeddedPostgres implements Closeable
             try {
                 waitForServerStartup(watch, pgCtl);
                 break;
-            } catch (IOException e) {
+            } catch (StartFailedException e) {
                 if (!choosePort || attempt == START_ATTEMPTS) {
                     throw e;
                 }
@@ -317,6 +317,8 @@ public class EmbeddedPostgres implements Closeable
         args.addAll(Arrays.asList(
                 "-D", dataDirectory.getPath(),
                 "-o", String.join(" ", createInitOptions()),
+                // pg_ctl must outlast the wait loop: its own timeout is a failure, and failures are retried
+                "-t", Long.toString(pgStartupWait.getSeconds() + 1),
                 "-w", "start"
         ));
 
@@ -368,7 +370,7 @@ public class EmbeddedPostgres implements Closeable
         final long maxWaitNs = TimeUnit.NANOSECONDS.convert(pgStartupWait.toMillis(), TimeUnit.MILLISECONDS);
         while (System.nanoTime() - start < maxWaitNs) {
             if (!pgCtl.isAlive() && pgCtl.exitValue() != 0) {
-                throw new IOException("pg_ctl failed with exit code " + pgCtl.exitValue(), lastCause);
+                throw new StartFailedException("pg_ctl failed with exit code " + pgCtl.exitValue());
             }
             // pg_ctl -w start exits once the server is ready, or once it failed, as on a taken port. Until then a
             // connection can reach whatever else listens on the port, and wait seconds for an answer that never comes.
@@ -424,7 +426,7 @@ public class EmbeddedPostgres implements Closeable
             }
         }
         if (!new File(served).getCanonicalFile().equals(dataDirectory.getCanonicalFile())) {
-            throw new IOException("Port " + port + " is served by another cluster, of data directory " + served + ", not " + dataDirectory);
+            throw new StartFailedException("Port " + port + " is served by another cluster, of data directory " + served + ", not " + dataDirectory);
         }
     }
 
@@ -982,5 +984,15 @@ public class EmbeddedPostgres implements Closeable
 
     interface PortChooser {
         int choosePort() throws IOException;
+    }
+
+    /**
+     * The server failed to start, or another server answers on its port: unlike a timeout, starting again on another
+     * port can help.
+     */
+    private static final class StartFailedException extends IOException {
+        StartFailedException(String message) {
+            super(message);
+        }
     }
 }
