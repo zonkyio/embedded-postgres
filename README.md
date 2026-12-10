@@ -31,7 +31,7 @@ Add the following Maven dependency:
 </dependency>
 ```
 
-The default version of the embedded postgres is `PostgreSQL 14.25`, but you can change it by following the instructions described in [Postgres version](#postgres-version).
+The default version of the embedded postgres is `PostgreSQL 18.7`, but you can change it by following the instructions described in [Postgres version](#postgres-version).
 
 ## Basic Usage
 
@@ -73,7 +73,7 @@ independent databases gives you.
 
 ## Postgres version
 
-The default version of the embedded postgres is `PostgreSQL 14.25`, but it can be changed by importing `embedded-postgres-binaries-bom` in a required version into your dependency management section.
+The default version of the embedded postgres is `PostgreSQL 18.7`, but it can be changed by importing `embedded-postgres-binaries-bom` in a required version into your dependency management section.
 
 ```xml
 <dependencyManagement>
@@ -130,13 +130,18 @@ Note that the release cycle of the postgres binaries is independent of the relea
 
 ## Additional architectures
 
-By default, only the support for `amd64` architecture is enabled.
-Support for other architectures can be enabled by adding the corresponding Maven dependencies as shown in the example below.
+The library contains postgres binaries only for the most common platforms:
+
+- Linux and Alpine Linux - `amd64`
+- Windows - `amd64`
+- macOS - `arm64v8` (Apple Silicon)
+
+Other platforms and architectures, such as Intel-based Macs, are supported by adding the corresponding Maven dependency as shown in the example below.
 
 ```xml
 <dependency>
     <groupId>io.zonky.test.postgres</groupId>
-    <artifactId>embedded-postgres-binaries-linux-i386</artifactId>
+    <artifactId>embedded-postgres-binaries-darwin-amd64</artifactId>
     <scope>test</scope>
 </dependency>
 ```
